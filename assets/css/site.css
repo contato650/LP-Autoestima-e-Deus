@@ -188,22 +188,6 @@ html:not(.book-live) .fall__words { position: static; padding: 0 var(--gut); fon
   .formats .btn { grid-column: 1 / -1; min-width: 0; width: 100%; }
 }
 
-/* ---------- dois amores ---------- */
-.versus { padding-block: var(--gap-section); background: var(--paper); }
-.versus__grid { display: grid; grid-template-columns: 1fr 1fr; margin-top: clamp(2rem, 4vw, 3.5rem); border-top: 2px solid var(--ink); }
-.versus__col { padding: clamp(1.25rem, 2.5vw, 2rem) clamp(0rem, 3vw, 2.5rem) clamp(1.75rem, 3vw, 2.5rem) 0; }
-.versus__col + .versus__col { padding-left: clamp(1.25rem, 3vw, 2.5rem); border-left: 2px solid var(--ink); }
-.versus__n { font-size: 0.8125rem; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 0.9rem; }
-.versus__col h3 { font: 800 clamp(2.75rem, 6.2vw, 6rem)/0.84 var(--display); text-transform: uppercase; color: var(--gold); text-wrap: balance; }
-.versus__col--b h3 { color: var(--plum); }
-.versus__col p:not(.versus__n) { font-size: clamp(1.0625rem, 1.5vw, 1.375rem); margin-top: 1rem; max-width: 22em; }
-.versus__col .versus__man { font-size: 1.0625rem; font-weight: 400; margin-top: 1rem; padding-top: 0.8rem; border-top: 1px solid rgb(42 20 32 / 0.3); }
-.versus__note { margin-top: clamp(1.5rem, 3vw, 2.5rem); font: italic 400 clamp(1.6rem, 3vw, 2.75rem)/1.12 var(--serif); letter-spacing: -0.015em; color: var(--plum); max-width: 22em; text-wrap: balance; }
-@media (max-width: 39.99rem) {
-  .versus__grid { grid-template-columns: 1fr; }
-  .versus__col + .versus__col { padding-left: 0; border-left: 0; border-top: 2px solid var(--ink); }
-}
-
 /* ---------- os 3 pilares ---------- */
 .perf { background: var(--night); color: var(--paper); padding-block: var(--gap-section); --k: var(--gold-soft); }
 .perf__head .lede { color: var(--on-dark); }
@@ -292,18 +276,6 @@ html:not(.js) .perf__ring { display: none; }
 .facts__list cite { display: block; margin-top: 0.55rem; font-style: normal; font-size: 0.9375rem; font-weight: 400; color: var(--ink-soft); }
 @media (max-width: 47.99rem) { .facts__list { grid-template-columns: 1fr 1fr; } .facts__list p { display: block; } .facts__list b { display: block; margin-bottom: 0.1em; } }
 
-.toc__t { margin-top: clamp(2.5rem, 5vw, 4.5rem); font: 600 clamp(1.75rem, 2.8vw, 2.75rem)/1 var(--display); text-transform: uppercase; letter-spacing: 0.015em; text-wrap: balance; }
-.toc__list { margin-top: clamp(1rem, 2vw, 1.5rem); border-top: 2px solid var(--ink); columns: 2; column-gap: clamp(2rem, 5vw, 5rem); }
-.toc__list li { break-inside: avoid; display: grid; grid-template-columns: 7.25rem minmax(0, 1fr); gap: 1rem; align-items: baseline; padding-block: 0.8rem 0.85rem; border-bottom: 1px solid rgb(42 20 32 / 0.28); }
-.toc__n { font: 800 clamp(1.5rem, 2.2vw, 2.125rem)/0.95 var(--display); text-transform: uppercase; color: var(--gold); }
-.toc__list h4 { font: 600 clamp(1.5rem, 2.2vw, 2.125rem)/0.95 var(--display); text-transform: uppercase; letter-spacing: 0.005em; text-wrap: balance; }
-.toc__list p { margin-top: 0.3rem; font-size: 0.9375rem; line-height: 1.45; max-width: 30em; }
-@media (max-width: 55.99rem) { .toc__list { columns: 1; } }
-@media (max-width: 35.99rem) {
-  .toc__list li { grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0.75rem; }
-  .toc__n { font-size: 1.375rem; }
-  .toc__list h4 { font-size: 1.5rem; }
-}
 .verses { margin-top: clamp(1.5rem, 3vw, 2.5rem); font-size: 0.9375rem; font-weight: 400; line-height: 1.7; max-width: 60em; color: var(--ink-soft); text-wrap: pretty; }
 .verses b { display: block; color: var(--ink); }
 
