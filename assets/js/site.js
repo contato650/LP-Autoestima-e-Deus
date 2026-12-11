@@ -74,11 +74,12 @@
 
   const ctx = canvas.getContext('2d');
   const N = 180, RATIO = 752 / 960;
-  const F_SCENE_END = 118;                       // livro de perfil: a cena solta e ele segue para a compra
+  const F_SCENE_END = 146;                       // capa já voltando para a frente: a cena solta e ele segue para a compra
   const small = innerWidth < 700 || (navigator.connection && navigator.connection.saveData);
-  const STEP = small ? 2 : 1;                    // celular: um quadro sim, um não
+  const STEP = navigator.connection && navigator.connection.saveData ? 2 : 1;
+  const LO_DIR = `assets/frames/${small ? 'sm' : 'lo'}/`;
   const HI_DIR = `assets/frames/${small ? 'md' : 'hd'}/`;
-  const HI_MAX = small ? 10 : 16;                // quadros nítidos mantidos decodificados
+  const HI_MAX = small ? 12 : 18;                // quadros nítidos mantidos decodificados
   const name = i => String(i).padStart(3, '0') + '.webp';
 
   // Duas camadas: quadros leves, todos decodificados (movimento sempre fluido),
@@ -90,7 +91,7 @@
   let dirty = true, vw = 0, vh = 0, dpr = 1, wordsH = 0, sy = scrollY, last = 0, cur = 0;
 
   const grab = url => fetch(url).then(r => (r.ok ? r.blob() : Promise.reject(r.status)));
-  const loadLo = i => grab('assets/frames/lo/' + name(i)).then(createImageBitmap).then(b => { lo[i] = b; dirty = true; }).catch(() => {});
+  const loadLo = i => grab(LO_DIR + name(i)).then(createImageBitmap).then(b => { lo[i] = b; dirty = true; }).catch(() => {});
   const loadHi = i => grab(HI_DIR + name(i)).then(b => { hiBlob[i] = b; if (Math.abs(i - cur) < 3) dirty = true; }).catch(() => {});
   const pool = async (list, job, n) => { for (let i = 0; i < list.length; i += n) await Promise.all(list.slice(i, i + n).map(job)); };
   const order = [];
@@ -113,7 +114,7 @@
     return null;
   };
   const wantHi = i => {
-    if (i < 0 || i >= N || !hiBlob[i] || hi.has(i) || decoding.has(i) || decoding.size >= 3) return;
+    if (i < 0 || i >= N || !hiBlob[i] || hi.has(i) || decoding.has(i) || decoding.size >= 4) return;
     decoding.add(i);
     createImageBitmap(hiBlob[i]).then(b => {
       decoding.delete(i);
@@ -173,7 +174,7 @@
     // 3. o pouso: do centro da cena direto para a compra, sempre por cima da página
     const br = fit(buyA.getBoundingClientRect());
     const sceneEnd = fr.bottom + scrollY - vh;               // scroll em que a cena solta
-    const landAt = Math.max(sceneEnd + vh * 0.35, br.y + scrollY - vh * 0.2);
+    const landAt = Math.max(sceneEnd + vh * 0.55, br.y + scrollY - vh * 0.2);
     const q = clamp((sy - sceneEnd) / (landAt - sceneEnd));
     const e = inOut(q);
     if (q >= 1 && (br.y > vh || br.y + br.h < 0)) return { p: 1, hidden: true };
@@ -189,7 +190,7 @@
     requestAnimationFrame(draw);
     const dt = Math.min(64, now - last || 16); last = now;
     const gap = scrollY - sy;
-    if (Math.abs(gap) > 0.4) { sy += gap * (1 - Math.exp(-dt / 110)); dirty = true; }
+    if (Math.abs(gap) > 0.4) { sy += gap * (1 - Math.exp(-dt / 130)); dirty = true; }
     else if (gap !== 0) { sy = scrollY; dirty = true; }
     if (!dirty) return;
     dirty = false;
@@ -210,7 +211,7 @@
     const dirn = f >= cur ? 1 : -1;
     cur = f;
     // pede os quadros nítidos em volta, na direção do movimento
-    if (Math.abs(lag) < 260) { wantHi(f); wantHi(f + dirn * STEP); wantHi(f + dirn * STEP * 2); wantHi(f - dirn * STEP); }
+    if (Math.abs(lag) < 320) { wantHi(f); for (let k = 1; k <= 3; k++) wantHi(f + dirn * STEP * k); wantHi(f - dirn * STEP); }
     const im = hi.get(f) || nearestLo(f);
     if (!im) return;
     ctx.imageSmoothingQuality = 'high';

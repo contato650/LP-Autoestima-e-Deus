@@ -151,7 +151,7 @@ b, strong { font-weight: 600; }
 }
 
 /* ---------- a queda ---------- */
-.fall { position: relative; height: 250vh; background: var(--plum); color: var(--paper); }
+.fall { position: relative; height: 320vh; background: var(--plum); color: var(--paper); }
 .fall__stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: clip; }
 .fall__lead { position: absolute; z-index: 2; left: var(--gut); top: clamp(6rem, 16vh, 10rem); max-width: 17em; font-size: clamp(1.0625rem, 1.5vw, 1.375rem); font-weight: 400; line-height: 1.4; }
 .fall__words {
