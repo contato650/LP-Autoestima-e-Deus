@@ -114,8 +114,11 @@ b, strong { font-weight: 600; }
 }
 
 /* ---------- o livro que cai ---------- */
-.book-canvas { position: fixed; left: 0; top: 0; max-width: none; z-index: 30; pointer-events: none; display: none; transform-origin: 0 0; will-change: transform; }
-.book-live .book-canvas { display: block; }
+.book-canvas { display: none; }
+.book-float { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; display: none; transform-origin: 0 0; will-change: transform; }
+.book-live .book-float { display: block; }
+.book-float img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; }
+.book-float span { position: absolute; left: 11%; top: 90.5%; width: 72%; height: 6%; border-radius: 50%; background: radial-gradient(closest-side, rgb(37 16 27 / 0.3), rgb(37 16 27 / 0)); opacity: 0; }
 .book-live [data-book-anchor] img { visibility: hidden; }
 [data-book-anchor] { aspect-ratio: 752 / 960; }
 [data-book-anchor] img { width: 100%; height: 100%; object-fit: contain; }

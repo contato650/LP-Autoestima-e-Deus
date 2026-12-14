@@ -246,167 +246,42 @@
     document.fonts.ready.then(() => document.querySelectorAll('h2.display').forEach(strokeTitle));
   }
 
-  /* ---------- o livro que cai ---------- */
-  // O canvas tem só o tamanho do livro e anda pela página com transform (trabalho do
-  // compositor); o desenho só é refeito quando o quadro muda. Isso mantém o celular leve.
-  let canvas = document.querySelector('.book-canvas');
+  /* ---------- o livro que desce ---------- */
+  // Uma única imagem da capa, parada, que desce pela página: sai da abertura, atravessa a
+  // cena com um balanço leve e pousa na compra. Só o transform muda a cada quadro.
+  const slot = document.querySelector('.book-canvas');
   const heroA = document.querySelector('[data-book-anchor="hero"]');
   const buyA = document.querySelector('[data-book-anchor="buy"]');
   const fall = document.querySelector('.fall');
   const stage = document.querySelector('.fall__stage');
   const words = document.querySelector('.fall__words');
   const lead = document.querySelector('.fall__lead');
-  if (reduce || !canvas || !heroA || !buyA || !fall || !stage || !canvas.getContext || !window.createImageBitmap) return;
+  if (reduce || !slot || !heroA || !buyA || !fall || !stage) return;
 
-  const B = { n: 180, ratio: 752 / 960, sceneEnd: 146, sceneVh: 0.8, sceneVw: 1.16, land: 0.55, shadow: [0.47, 0.935, 0.36, 0.03, '37,16,27'] };
-  // O livro vem de um vídeo percorrido pelo scroll. Com ?livro=quadros na URL, ou se o vídeo
-  // não puder ser usado, entram os quadros em imagem.
-  let useVideo = !/[?&]livro=quadros\b/.test(location.search);
-  let ctx = null, gl = null, video = null, vReady = false, vFresh = false, sought = -1, uShadow = null, uMix = null, shadowQ = 0, vNew = false, hiMix = 0, hiTexF = -1, hiReq = -1;
-  const N = B.n, RATIO = B.ratio;
+  const B = { ratio: 752 / 960, sceneVh: 0.8, sceneVw: 1.16, land: 0.55 };
+  const RATIO = B.ratio;
   const small = innerWidth < 700;
   const touch = matchMedia('(pointer: coarse)').matches;
-  const STEP = navigator.connection && navigator.connection.saveData ? 2 : 1;
-  const LO_DIR = `assets/frames/${small ? 'sm' : 'lo'}/`;
-  const HI_DIR = `assets/frames/${small ? 'md' : 'hd'}/`;
-  const HI_MAX = small ? 8 : 18;                 // quadros nítidos mantidos decodificados
   const TAU = touch ? 70 : 130;                  // suavização do scroll, em ms
-  const name = i => String(i).padStart(3, '0') + '.webp';
 
-  // Duas camadas: quadros leves, todos decodificados (movimento sempre fluido),
-  // e quadros nítidos decodificados só em volta do quadro atual.
-  const lo = new Array(N);
-  const hiBlob = new Array(N);
-  const hi = new Map();
-  const decoding = new Set();
-  let dirty = true, vw = 0, vh = 0, dpr = 1, CW = 1, CH = 1, wordsH = 0, centre = null;
-  let sy = scrollY, last = 0, cur = 0, snap = 1, hiA = 0, hiF = 0, key = '', shown = false;
+  const book = document.createElement('div');
+  book.className = 'book-float'; book.setAttribute('aria-hidden', 'true');
+  const shadow = document.createElement('span');
+  const img = new Image();
+  img.alt = ''; img.decoding = 'async';
+  book.append(shadow, img);
+  slot.replaceWith(book);
 
-  const grab = url => fetch(url).then(r => (r.ok ? r.blob() : Promise.reject(r.status)));
-  const loadLo = i => grab(LO_DIR + name(i)).then(createImageBitmap).then(b => { lo[i] = b; dirty = true; key = ''; }).catch(() => {});
-  const loadHi = i => grab(HI_DIR + name(i)).then(b => { hiBlob[i] = b; if (Math.abs(i - cur) < 3) dirty = true; }).catch(() => {});
-  const pool = async (list, job, n) => { for (let i = 0; i < list.length; i += n) await Promise.all(list.slice(i, i + n).map(job)); };
-  const order = [];
-  for (const step of [12, 4, 2, 1]) if (step >= STEP) for (let i = 0; i < N; i += step) if (!order.includes(i)) order.push(i);
-  if (!order.includes(N - 1)) order.push(N - 1);
+  let dirty = true, vw = 0, vh = 0, CW = 1, CH = 1, wordsH = 0, centre = null, sy = scrollY, last = 0, shown = true;
 
-  // O vídeo traz a cor na metade esquerda e a transparência na direita (funciona também no
-  // iPhone, que não aceita vídeo com canal alfa); um shader junta as duas no canvas.
-  function initVideo() {
-    gl = canvas.getContext('webgl', { premultipliedAlpha: true, antialias: false });
-    if (!gl) return false;
-    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
-    const pr = gl.createProgram();
-    gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 u;void main(){u=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}'));
-    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D t;uniform sampler2D t2;uniform float s;uniform float h;uniform vec4 e;uniform vec3 k;varying vec2 u;void main(){float x=clamp(u.x,.003,.997)*.5;vec3 c=texture2D(t,vec2(x,u.y)).rgb;float a=smoothstep(.03,.97,texture2D(t,vec2(x+.5,u.y)).r);vec4 b=mix(vec4(c*a,a),texture2D(t2,u),h);float d=s*clamp(1.-length((u-e.xy)/e.zw),0.,1.)*(1.-b.a);gl_FragColor=vec4(b.rgb+k*d,b.a+d);}'));
-    gl.linkProgram(pr); gl.useProgram(pr);
-    uShadow = gl.getUniformLocation(pr, 's');   // sombra de contato ao pousar, desenhada no próprio shader
-    gl.uniform4f(gl.getUniformLocation(pr, 'e'), B.shadow[0], B.shadow[1], B.shadow[2], B.shadow[3]);
-    gl.uniform3fv(gl.getUniformLocation(pr, 'k'), B.shadow[4].split(',').map(v => v / 255));
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(pr, 'p');
-    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    uMix = gl.getUniformLocation(pr, 'h');
-    gl.uniform1i(gl.getUniformLocation(pr, 't'), 0); gl.uniform1i(gl.getUniformLocation(pr, 't2'), 1);
-    for (const unit of [gl.TEXTURE1, gl.TEXTURE0]) {  // 1: imagem nítida do quadro parado; 0: vídeo
-      gl.activeTexture(unit);
-      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-      for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-    }
-    video = document.createElement('video');
-    video.muted = true; video.playsInline = true; video.preload = 'auto';
-    video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
-    const fresh = () => { vNew = true; vFresh = true; dirty = true; };
-    video.addEventListener('seeked', fresh);
-    video.addEventListener('loadeddata', () => { if (useVideo && !vReady) { vReady = true; root.classList.add('book-live'); measure(); fresh(); } });
-    video.addEventListener('error', useFrames);
-    setTimeout(() => { if (!vReady) useFrames(); }, 9000);
-    grab(`assets/video/${small ? 'livro-sm' : 'livro'}.mp4`).then(b => {   // baixa inteiro antes: buscar um quadro fica imediato
-      video.src = URL.createObjectURL(b); video.load();
-      const pl = video.play(); if (pl) pl.then(() => video.pause()).catch(() => {});
-    }).catch(useFrames);
-    return true;
-  }
-  function videoFrame(fz, sh, dt) {
-    const want = Math.round(fz), q = Math.round(sh * 300);
-    if (q !== shadowQ) { shadowQ = q; vFresh = true; }
-    if (vReady && want !== sought && !video.seeking) { sought = want; video.currentTime = (want + 0.5) / 30; }
-    // Parado: a imagem nítida do quadro entra por cima do vídeo, que é mais leve e menos definido.
-    const still = snap >= 1 && sought === want && !video.seeking;
-    if (!still) hiReq = -1;
-    else if (hiTexF !== want && hiReq !== want) {
-      hiReq = want;
-      grab(HI_DIR + name(want))
-        .then(bl => createImageBitmap(bl, { premultiplyAlpha: 'premultiply' }).catch(() => createImageBitmap(bl)))
-        .then(bm => {
-          if (hiReq === want && gl) {
-            gl.activeTexture(gl.TEXTURE1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bm); gl.activeTexture(gl.TEXTURE0);
-            hiTexF = want; dirty = true;
-          }
-          if (bm.close) bm.close();
-        }).catch(() => {});
-    }
-    const was = hiMix;
-    hiMix = still && hiTexF === want ? Math.min(1, hiMix + dt / 180) : Math.max(0, hiMix - dt / 90);
-    if (hiMix !== was) vFresh = true;
-    if (vFresh && video.readyState >= 2) {
-      vFresh = false;
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.uniform1f(uShadow, shadowQ / 300);
-      gl.uniform1f(uMix, hiMix);
-      if (vNew) { vNew = false; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video); }
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-    if (want !== sought || vFresh || (hiMix > 0 && hiMix < 1)) dirty = true;   // ainda há algo a buscar ou a desenhar
-  }
-
-  function useFrames() {                          // quadros em imagem: reserva do vídeo
-    if (ctx || vReady) return;
-    if (gl) { const fresh = canvas.cloneNode(false); canvas.replaceWith(fresh); canvas = fresh; gl = null; shown = false; }
-    useVideo = false;
-    ctx = canvas.getContext('2d');
-    loadLo(0).then(async () => {
-      root.classList.add('book-live');
-      measure();
-      loadHi(0);                                  // a capa parada fica nítida primeiro
-      await pool(order, loadLo, 8);
-      await pool([N - 1, ...order], loadHi, 4);
-    });
-  }
-  if (!useVideo || !initVideo()) useFrames();
-
-  const nearestLo = f => {
-    for (let d = 0; d < N; d++) {
-      if (lo[f - d]) return lo[f - d];
-      if (lo[f + d]) return lo[f + d];
-    }
-    return null;
-  };
-  const wantHi = i => {
-    if (i < 0 || i >= N || !hiBlob[i] || hi.has(i) || decoding.has(i) || decoding.size >= (small ? 2 : 4)) return;
-    decoding.add(i);
-    createImageBitmap(hiBlob[i]).then(b => {
-      decoding.delete(i);
-      hi.set(i, b);
-      while (hi.size > HI_MAX) {                  // solta o quadro mais distante do atual
-        let far = -1, dist = -1;
-        for (const k of hi.keys()) { const d = Math.abs(k - cur); if (d > dist) { dist = d; far = k; } }
-        hi.get(far).close(); hi.delete(far);
-      }
-      dirty = true;
-    }).catch(() => decoding.delete(i));
-  };
-
-  const fit = r => {                              // quadro inteiro dentro da âncora
+  const fit = r => {                              // capa inteira dentro da âncora
     const h = Math.min(r.height, r.width / RATIO), w = h * RATIO;
     return { x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h };
   };
   const stageH = () => stage.clientHeight || innerHeight;   // 100svh: não muda quando a barra do navegador some
 
   function measure() {
-    vw = innerWidth; vh = stageH(); dpr = Math.min(devicePixelRatio || 1, 2);
+    vw = innerWidth; vh = stageH();
     let sceneH = Math.min(vh * B.sceneVh, vw * B.sceneVw), top = (vh - sceneH) / 2;
     if (small && lead) {                          // celular: o livro fica abaixo do texto da cena
       const lb = lead.offsetTop + lead.offsetHeight + 14;
@@ -415,18 +290,20 @@
     centre = { w: sceneH * RATIO, h: sceneH, x: (vw - sceneH * RATIO) / 2, y: top };
     CH = Math.ceil(Math.max(sceneH, fit(heroA.getBoundingClientRect()).h, fit(buyA.getBoundingClientRect()).h));
     CW = Math.ceil(CH * RATIO);
-    canvas.width = Math.round(CW * dpr); canvas.height = Math.round(CH * dpr);
-    canvas.style.width = CW + 'px'; canvas.style.height = CH + 'px';
+    book.style.width = CW + 'px'; book.style.height = CH + 'px';
     wordsH = words ? words.scrollHeight : 0;
-    key = ''; vFresh = true; vNew = true; dirty = true;
+    dirty = true;
   }
   // No celular a altura da janela muda o tempo todo (barra de endereço): só a largura
   // ou a altura estável da cena pedem nova medição.
   addEventListener('resize', () => { if (innerWidth !== vw || Math.abs(stageH() - vh) > 1) measure(); });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => centre && measure());
+
+  img.addEventListener('load', () => { root.classList.add('book-live'); measure(); requestAnimationFrame(draw); }, { once: true });
+  img.src = `assets/frames/${small ? 'md' : 'hd'}/000.webp`;
 
   // "lag" é quanto o scroll suavizado ainda está atrás do scroll real:
-  // o progresso da animação segue o suavizado, as âncoras seguem a página.
+  // o progresso da descida segue o suavizado, as âncoras seguem a página.
   function state(lag) {
     const fr = fall.getBoundingClientRect();
     const frTop = fr.top + lag;
@@ -434,20 +311,15 @@
     if (frTop > 0) {
       const hr = fit(heroA.getBoundingClientRect());
       const t = inOut(clamp(sy / (fr.top + scrollY)));
-      return {
-        f: t * 10,
-        x: lerp(hr.x, centre.x, t), y: lerp(hr.y, centre.y, t),
-        w: lerp(hr.w, centre.w, t), h: lerp(hr.h, centre.h, t), p: 0, pre: frTop / vh
-      };
+      return { x: lerp(hr.x, centre.x, t), y: lerp(hr.y, centre.y, t), w: lerp(hr.w, centre.w, t), rot: Math.sin(t * Math.PI) * -2.5, p: 0, pre: frTop / vh };
     }
-    // 2. a queda: o livro gira no centro, as palavras sobem
+    // 2. a cena: o livro flutua no centro com um balanço leve, as palavras sobem
     const p = clamp(-frTop / (fr.height - vh));
     if (p < 1) {
       return {
-        f: 10 + p * (B.sceneEnd - 10),
-        x: centre.x + Math.sin(p * Math.PI * 2) * vw * 0.035,
-        y: centre.y + Math.sin(p * Math.PI * 3) * vh * 0.02,
-        w: centre.w, h: centre.h, p
+        x: centre.x + Math.sin(p * Math.PI * 2) * vw * 0.03,
+        y: centre.y + Math.sin(p * Math.PI * 3) * vh * 0.022,
+        w: centre.w, rot: Math.sin(p * Math.PI * 2) * 3.5, p
       };
     }
     // 3. o pouso: do centro da cena direto para a compra, sempre por cima da página
@@ -457,12 +329,7 @@
     const q = clamp((sy - sceneEnd) / (landAt - sceneEnd));
     const e = inOut(q);
     if (q >= 1 && (br.y > innerHeight || br.y + br.h < 0)) return { p: 1, hidden: true };
-    return {
-      f: B.sceneEnd + e * (N - 1 - B.sceneEnd),
-      x: lerp(centre.x, br.x, e), y: lerp(centre.y, br.y, e),
-      w: lerp(centre.w, br.w, e), h: lerp(centre.h, br.h, e),
-      p: 1, land: q
-    };
+    return { x: lerp(centre.x, br.x, e), y: lerp(centre.y, br.y, e), w: lerp(centre.w, br.w, e), rot: Math.sin(e * Math.PI) * 2.5, p: 1, land: q };
   }
 
   function draw(now) {
@@ -471,72 +338,19 @@
     const gap = scrollY - sy;
     if (Math.abs(gap) > 0.4) { sy += gap * (1 - Math.exp(-dt / TAU)); dirty = true; }
     else if (gap !== 0) { sy = scrollY; dirty = true; }
-    const was = snap;
-    snap = clamp(snap + (Math.abs(gap) > 1.5 ? -dt / 120 : dt / 260));
-    if (snap !== was) dirty = true;
     if (!dirty || !centre) return;
     dirty = false;
 
-    const lag = scrollY - sy;
-    const s = state(lag);
+    const s = state(scrollY - sy);
     if (words) {
       const y = -s.p * (wordsH - vh * 0.6);
       words.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
       // celular: o texto da cena só aparece quando o livro já passou por ele
       if (lead) lead.style.opacity = ((1 - clamp((s.p - (small ? 0.1 : 0.05)) / 0.08)) * (small && s.pre !== undefined ? clamp(1 - s.pre / 0.3) : 1)).toFixed(3);
     }
-    if (s.hidden) { if (shown) { canvas.style.visibility = 'hidden'; shown = false; } return; }
-    if (!shown) { canvas.style.visibility = 'visible'; shown = true; }
-    canvas.style.transform = `translate3d(${s.x.toFixed(2)}px,${s.y.toFixed(2)}px,0) scale(${(s.w / CW).toFixed(5)})`;
-
-    // Quadro fracionário: em movimento, mistura dois quadros vizinhos (o giro fica contínuo);
-    // parado, encaixa no quadro inteiro mais próximo e troca para a versão nítida.
-    const fz = clamp(s.f, 0, N - 1);
-    if (useVideo) { videoFrame(fz, s.land !== undefined ? Math.pow(s.land, 4) * 0.3 : 0, dt); return; }
-    let fr = Math.round(fz);
-    if (STEP > 1 && fr !== N - 1) fr -= fr % STEP;
-    const dirn = fr >= cur ? 1 : -1;
-    cur = fr;
-    if (Math.abs(lag) < 320) { wantHi(fr); for (let k = 1; k <= (small ? 1 : 3); k++) wantHi(fr + dirn * STEP * k); if (!small) wantHi(fr - dirn * STEP); }
-
-    const pos = lerp(fz, fr, inOut(snap));
-    const base = Math.min(Math.floor(pos / STEP) * STEP, N - 1);
-    const next = Math.min(base + STEP, N - 1);
-    const t = next > base ? Math.round(((pos - base) / (next - base)) * 24) / 24 : 0;
-    const a = lo[base], b = lo[next];
-    const sharp = hi.get(fr);
-    if (snap >= 1 && sharp) { hiF = fr; hiA = Math.min(1, hiA + dt / 180); }
-    else hiA = Math.max(0, hiA - dt / 90);
-    if ((snap > 0 && snap < 1) || (hiA > 0 && hiA < 1)) dirty = true;
-    const top = hiA > 0 && hi.get(hiF);
-    const sh = s.land !== undefined ? Math.pow(s.land, 4) * 0.3 : 0;
-
-    const k = `${base}|${next}|${t}|${a ? 1 : 0}${b ? 1 : 0}|${top ? hiF + ':' + hiA.toFixed(2) : ''}|${sh.toFixed(3)}`;
-    if (k === key) return;                        // mesmo desenho: só o transform mudou
-    key = k;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-    ctx.clearRect(0, 0, CW, CH);
-    ctx.imageSmoothingQuality = touch ? 'medium' : 'high';
-    if (hiA < 1 || !top) {
-      if (a && b && t > 0 && t < 1) {
-        ctx.globalAlpha = 1 - t; ctx.drawImage(a, 0, 0, CW, CH);
-        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = t; ctx.drawImage(b, 0, 0, CW, CH);
-        ctx.globalCompositeOperation = 'source-over';
-      } else {
-        const im = (t >= 1 && b) || a || nearestLo(fr);
-        if (im) ctx.drawImage(im, 0, 0, CW, CH);
-      }
-    }
-    if (top) { ctx.globalAlpha = hiA; ctx.drawImage(top, 0, 0, CW, CH); }
-    if (sh > 0) {                                 // sombra de contato ao pousar, por baixo do livro
-      const [fx, fy, frx, fry, rgb] = B.shadow, cx = CW * fx, cy = CH * fy, rx = CW * frx, ry = CH * fry;
-      ctx.globalCompositeOperation = 'destination-over'; ctx.globalAlpha = 1;
-      ctx.translate(cx, cy); ctx.scale(1, ry / rx);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-      g.addColorStop(0, `rgba(${rgb},${sh})`); g.addColorStop(1, `rgba(${rgb},0)`);
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill();
-    }
+    if (s.hidden) { if (shown) { book.style.visibility = 'hidden'; shown = false; } return; }
+    if (!shown) { book.style.visibility = 'visible'; shown = true; }
+    book.style.transform = `translate3d(${s.x.toFixed(2)}px,${s.y.toFixed(2)}px,0) scale(${(s.w / CW).toFixed(5)}) rotate(${s.rot.toFixed(3)}deg)`;
+    shadow.style.opacity = s.land !== undefined ? Math.pow(s.land, 4).toFixed(3) : '0';   // sombra de contato ao pousar
   }
-  requestAnimationFrame(draw);
 })();
