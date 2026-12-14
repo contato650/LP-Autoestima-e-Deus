@@ -63,6 +63,182 @@
     new IntersectionObserver(([e]) => ticker.classList.toggle('is-off', !e.isIntersecting)).observe(ticker);
   }
 
+  /* ---------- títulos: o contorno se desenha e a letra enche de baixo para cima ---------- */
+  // Versão sem framework do efeito "stroke draw type": cada letra é um <text> de SVG posto
+  // exatamente sobre a letra real do título, que continua na página (transparente) para
+  // leitores de tela, busca e quebra de linha.
+  const bezier = (x1, y1, x2, y2) => {
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    return x => {
+      if (x <= 0) return 0; if (x >= 1) return 1;
+      let t = x;
+      for (let i = 0; i < 6; i++) { const e = ((ax * t + bx) * t + cx) * t - x, d = (3 * ax * t + 2 * bx) * t + cx; if (Math.abs(e) < 1e-5 || !d) break; t -= e / d; }
+      return ((ay * t + by) * t + cy) * t;
+    };
+  };
+  const drawEase = bezier(0.55, 0.06, 0.35, 1), fillEase = bezier(0.3, 0, 0.2, 1);
+  const NS = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+  let titleUid = 0;
+
+  function strokeTitle(h) {
+    const DROPS = 3, SAMPLES = 9, D = 1.1, DELAY = 0.1;
+    const id = ++titleUid;
+    const ink = getComputedStyle(h).color;
+    const accent = h.closest('.perf, .doctors, .foot') ? '#dcc083' : '#9c7718';
+    const s = { clock: 0, started: false, hoverOn: false, running: false, last: 0 };
+    let L = null, builtW = 0;
+
+    function build() {
+      const old = h.querySelector('svg.sdt'); if (old) old.remove();
+      const cs = getComputedStyle(h), FS = parseFloat(cs.fontSize), box = h.getBoundingClientRect();
+      if (!box.width) return;
+      builtW = box.width;
+      const mctx = document.createElement('canvas').getContext('2d');
+      mctx.font = `${cs.fontWeight} ${FS}px ${cs.fontFamily}`;
+      const asc = mctx.measureText('H').fontBoundingBoxAscent || FS * 0.9;
+      const upper = cs.textTransform === 'uppercase';
+      const letters = [], range = document.createRange(), walk = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+      for (let node; (node = walk.nextNode());) {
+        const txt = node.nodeValue;
+        for (let i = 0; i < txt.length; i++) {
+          if (!txt[i].trim()) continue;
+          range.setStart(node, i); range.setEnd(node, i + 1);
+          const r = range.getClientRects()[0]; if (!r || !r.width) continue;
+          const w = r.width;
+          letters.push({ ch: upper ? txt[i].toUpperCase() : txt[i], x: r.left - box.left, left: r.left - box.left, right: r.right - box.left,
+            base: Math.round((r.top - box.top + asc) * 10) / 10, dash: Math.min(FS * 9, 2.4 * w + FS * 1.05) });
+        }
+      }
+      const n = letters.length; if (!n) return;
+      const ST = Math.min(0.05, 1.4 / n);
+      const sw = Math.max(1, FS * 0.014), pad = FS * 0.4;
+      const svg = svgEl('svg', { class: 'sdt', 'aria-hidden': 'true', focusable: 'false', viewBox: `0 0 ${box.width.toFixed(2)} ${box.height.toFixed(2)}`, width: box.width, height: box.height });
+      const tp = { 'font-size': FS, 'font-family': cs.fontFamily, 'font-weight': cs.fontWeight, y: 0 };
+      const defs = svgEl('defs', {}, svg);
+      const region = { filterUnits: 'userSpaceOnUse', x: -pad, y: -pad, width: box.width + pad * 2, height: box.height + pad * 2 + FS, 'color-interpolation-filters': 'sRGB' };
+      const goo = svgEl('filter', { id: `sdt-goo-${id}`, ...region }, defs);
+      svgEl('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: FS * 0.032, result: 'b' }, goo);
+      svgEl('feColorMatrix', { in: 'b', type: 'matrix', values: '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9', result: 'g' }, goo);
+      svgEl('feGaussianBlur', { in: 'g', stdDeviation: FS * 0.008 }, goo);
+      const glow = svgEl('filter', { id: `sdt-glow-${id}`, ...region }, defs);
+      svgEl('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: FS * 0.03, result: 'halo' }, glow);
+      const merge = svgEl('feMerge', {}, glow);
+      svgEl('feMergeNode', { in: 'halo' }, merge); svgEl('feMergeNode', { in: 'halo' }, merge); svgEl('feMergeNode', { in: 'SourceGraphic' }, merge);
+
+      // uma máscara por linha: a superfície de uma linha não pode revelar a de baixo
+      const lines = new Map();
+      letters.forEach((l, i) => { if (!lines.has(l.base)) lines.set(l.base, []); lines.get(l.base).push(i); });
+      const fills = [], rand = (a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; })(n * 7919 + id);
+      let li = 0;
+      for (const [base, idx] of lines) {
+        const mid = `sdt-mask-${id}-${li++}`;
+        const mask = svgEl('mask', { id: mid, maskUnits: 'userSpaceOnUse', x: -pad, y: base - FS * 1.5, width: box.width + pad * 2, height: FS * 2.6 }, defs);
+        const mg = svgEl('g', { filter: `url(#sdt-goo-${id})`, fill: '#fff' }, mask);
+        const fg = svgEl('g', { mask: `url(#${mid})`, fill: ink }, svg);
+        fills.push({ g: fg, mid, idx });
+        for (const i of idx) {
+          const l = letters[i];
+          l.top = base - FS * 0.98; l.bottom = base + FS * 0.04;
+          l.surface = svgEl('path', {}, mg);
+          l.drops = [];
+          const w = l.right - l.left;
+          for (let d = 0; d < DROPS; d++) {
+            const drop = { x: l.left + w * (0.2 + 0.6 * ((d + 0.5) / DROPS)) + (rand() - 0.5) * w * 0.15, r: FS * (0.035 + rand() * 0.035), k: 55 + rand() * 110, off: FS * (0.02 + rand() * 0.04), y: 1e4, v: 0 };
+            drop.el = svgEl('circle', { cx: drop.x.toFixed(2), cy: base + FS, r: drop.r.toFixed(2) }, mg);
+            l.drops.push(drop);
+          }
+          svgEl('text', { ...tp, x: l.x.toFixed(2), y: base }, fg).textContent = l.ch;
+        }
+      }
+      const sg = svgEl('g', { fill: 'none', stroke: ink, 'stroke-width': sw.toFixed(2), 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+      const tg = svgEl('g', { fill: 'none', stroke: accent, 'stroke-width': (sw * 2.4).toFixed(2), 'stroke-linecap': 'round', filter: `url(#sdt-glow-${id})` }, svg);
+      letters.forEach(l => {
+        l.stroke = svgEl('text', { ...tp, x: l.x.toFixed(2), y: l.base }, sg); l.stroke.textContent = l.ch;
+        l.tip = svgEl('text', { ...tp, x: l.x.toFixed(2), y: l.base }, tg); l.tip.textContent = l.ch;
+        l.drain = 0; l.hoverAt = 0; l.sy = 0;
+      });
+      h.appendChild(svg);
+      h.classList.add('is-sdt');
+      L = { letters, fills, n, ST, FS, tip: FS * 0.07, total: DELAY + (n - 1) * ST + D * 0.58 + D * 0.85 };
+      frame(0, true);
+    }
+
+    function frame(dt, settle) {
+      if (!L) return false;
+      const { letters, fills, n, ST, FS, tip } = L;
+      if (s.started) s.clock += dt;
+      const t = s.clock;
+      let moving = s.started && t < L.total + 0.1;
+      for (let i = 0; i < n; i++) {
+        const l = letters[i], s0 = DELAY + i * ST;
+        const p = s.started ? drawEase(clamp((t - s0) / D)) : 0;
+        let lv = s.started ? fillEase(clamp((t - s0 - D * 0.58) / (D * 0.85))) : 0;
+        const target = s.hoverOn && t >= l.hoverAt ? 1 : 0;
+        const step = dt / (target > l.drain ? D * 0.85 : D * 0.6);
+        l.drain = target > l.drain ? Math.min(target, l.drain + step) : Math.max(target, l.drain - step);
+        if (l.drain !== target) moving = true;
+        lv *= 1 - fillEase(l.drain);
+        l.lv = lv;
+
+        if (p >= 1) { l.stroke.style.strokeDasharray = 'none'; l.stroke.style.strokeDashoffset = '0'; }
+        else { l.stroke.style.strokeDasharray = `${l.dash} ${l.dash}`; l.stroke.style.strokeDashoffset = (l.dash * (1 - p)).toFixed(2); }
+        l.stroke.style.opacity = p <= 0 ? '0' : '1';
+        l.tip.style.strokeDasharray = `${tip} ${FS * 18}`;
+        l.tip.style.strokeDashoffset = (-(p * l.dash - tip)).toFixed(2);
+        l.tip.style.opacity = (p > 0 && p < 1 ? Math.min(1, p * 12, (1 - p) * 6) : 0).toFixed(3);
+
+        const lo = l.top - FS * 0.12, hi = l.bottom + FS * 0.16;
+        const y = hi + (lo - hi) * lv, prev = l.sy || y;
+        l.sy = y;
+        const vel = dt > 0 ? (y - prev) / dt : 0;
+        const amp = Math.min(FS * 0.035, Math.abs(vel) * 0.012) + (lv > 0 && lv < 1 ? FS * 0.008 : 0);
+        const x0 = l.left - FS * 0.08, x1 = l.right + FS * 0.08, k1 = 11 / FS, k2 = 27 / FS;
+        let d = `M${x0.toFixed(1)} ${(hi + FS).toFixed(1)}`;
+        for (let k = 0; k <= SAMPLES; k++) {
+          const x = x0 + ((x1 - x0) * k) / SAMPLES;
+          d += `L${x.toFixed(1)} ${(y + amp * Math.sin(x * k1 + t * 7 + i * 1.7) + amp * 0.5 * Math.sin(x * k2 - t * 4.3)).toFixed(1)}`;
+        }
+        l.surface.setAttribute('d', d + `L${x1.toFixed(1)} ${(hi + FS).toFixed(1)}Z`);
+        for (const drop of l.drops) {                 // gotas presas por mola: ficam para trás quando o nível desce
+          const goal = y + drop.off + drop.r;
+          if (settle || dt <= 0 || drop.y > 9e3) { drop.y = goal; drop.v = 0; }
+          else for (let q = 0, hh = dt / 3; q < 3; q++) { drop.v += (-drop.k * (drop.y - goal) - 11 * drop.v) * hh; drop.y += drop.v * hh; }
+          if (Math.abs(drop.v) > 0.5) moving = true;
+          drop.el.setAttribute('cy', drop.y.toFixed(2));
+        }
+      }
+      for (const f of fills) {                        // linha cheia e parada: dispensa a máscara e o filtro
+        const full = f.idx.every(i => letters[i].lv >= 1 && letters[i].drops.every(dr => Math.abs(dr.v) < 0.5));
+        f.g.setAttribute('mask', full ? 'none' : `url(#${f.mid})`);
+      }
+      return moving || s.hoverOn;
+    }
+
+    function tick(now) {
+      const dt = Math.min(0.05, (now - s.last) / 1000 || 0.016); s.last = now;
+      if (frame(dt, false)) requestAnimationFrame(tick); else s.running = false;
+    }
+    const wake = () => { if (!s.running) { s.running = true; s.last = performance.now(); requestAnimationFrame(tick); } };
+
+    build();
+    new IntersectionObserver(([e], io) => { if (e.isIntersecting) { io.disconnect(); s.started = true; wake(); } }, { threshold: 0.35 }).observe(h);
+    if ('ResizeObserver' in window) new ResizeObserver(() => { if (Math.abs(h.getBoundingClientRect().width - builtW) > 0.5) { build(); wake(); } }).observe(h);
+    h.addEventListener('pointerenter', e => {
+      if (!L || !s.started || e.pointerType === 'touch') return;
+      const b = h.getBoundingClientRect(), px = e.clientX - b.left, py = e.clientY - b.top;
+      let best = 0, bd = Infinity;
+      L.letters.forEach((l, i) => { const dd = Math.hypot((l.left + l.right) / 2 - px, l.base - L.FS * 0.4 - py); if (dd < bd) { bd = dd; best = i; } });
+      s.hoverOn = true;
+      L.letters.forEach((l, i) => { l.hoverAt = s.clock + Math.abs(i - best) * 0.03; });
+      wake();
+    });
+    h.addEventListener('pointerleave', () => { s.hoverOn = false; wake(); });
+  }
+  if (!reduce && 'IntersectionObserver' in window && document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => document.querySelectorAll('h2.display').forEach(strokeTitle));
+  }
+
   /* ---------- o livro que cai ---------- */
   const canvas = document.querySelector('.book-canvas');
   const heroA = document.querySelector('[data-book-anchor="hero"]');
