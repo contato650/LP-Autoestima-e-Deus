@@ -249,7 +249,7 @@
   /* ---------- o livro que cai ---------- */
   // O canvas tem só o tamanho do livro e anda pela página com transform (trabalho do
   // compositor); o desenho só é refeito quando o quadro muda. Isso mantém o celular leve.
-  const canvas = document.querySelector('.book-canvas');
+  let canvas = document.querySelector('.book-canvas');
   const heroA = document.querySelector('[data-book-anchor="hero"]');
   const buyA = document.querySelector('[data-book-anchor="buy"]');
   const fall = document.querySelector('.fall');
@@ -259,9 +259,10 @@
   if (reduce || !canvas || !heroA || !buyA || !fall || !stage || !canvas.getContext || !window.createImageBitmap) return;
 
   const B = { n: 180, ratio: 752 / 960, sceneEnd: 146, sceneVh: 0.8, sceneVw: 1.16, land: 0.55, shadow: [0.47, 0.935, 0.36, 0.03, '37,16,27'] };
-  // Teste: com ?livro=video na URL, o livro vem de um vídeo percorrido pelo scroll em vez dos quadros.
-  let useVideo = /[?&]livro=video\b/.test(location.search);
-  let ctx = null, gl = null, video = null, vReady = false, vFresh = false, sought = -1;
+  // O livro vem de um vídeo percorrido pelo scroll. Com ?livro=quadros na URL, ou se o vídeo
+  // não puder ser usado, entram os quadros em imagem.
+  let useVideo = !/[?&]livro=quadros\b/.test(location.search);
+  let ctx = null, gl = null, video = null, vReady = false, vFresh = false, sought = -1, uShadow = null, shadowQ = 0;
   const N = B.n, RATIO = B.ratio;
   const small = innerWidth < 700;
   const touch = matchMedia('(pointer: coarse)').matches;
@@ -297,8 +298,11 @@
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const pr = gl.createProgram();
     gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 u;void main(){u=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}'));
-    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D t;varying vec2 u;void main(){float x=clamp(u.x,.003,.997)*.5;vec3 c=texture2D(t,vec2(x,u.y)).rgb;float a=smoothstep(.03,.97,texture2D(t,vec2(x+.5,u.y)).r);gl_FragColor=vec4(c*a,a);}'));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D t;uniform float s;uniform vec4 e;uniform vec3 k;varying vec2 u;void main(){float x=clamp(u.x,.003,.997)*.5;vec3 c=texture2D(t,vec2(x,u.y)).rgb;float a=smoothstep(.03,.97,texture2D(t,vec2(x+.5,u.y)).r);float d=s*clamp(1.-length((u-e.xy)/e.zw),0.,1.)*(1.-a);gl_FragColor=vec4(c*a+k*d,a+d);}'));
     gl.linkProgram(pr); gl.useProgram(pr);
+    uShadow = gl.getUniformLocation(pr, 's');   // sombra de contato ao pousar, desenhada no próprio shader
+    gl.uniform4f(gl.getUniformLocation(pr, 'e'), B.shadow[0], B.shadow[1], B.shadow[2], B.shadow[3]);
+    gl.uniform3fv(gl.getUniformLocation(pr, 'k'), B.shadow[4].split(',').map(v => v / 255));
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const loc = gl.getAttribLocation(pr, 'p');
@@ -310,27 +314,33 @@
     video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
     const fresh = () => { vFresh = true; dirty = true; };
     video.addEventListener('seeked', fresh);
-    video.addEventListener('loadeddata', () => { if (!vReady) { vReady = true; root.classList.add('book-live'); measure(); fresh(); } });
+    video.addEventListener('loadeddata', () => { if (useVideo && !vReady) { vReady = true; root.classList.add('book-live'); measure(); fresh(); } });
+    video.addEventListener('error', useFrames);
+    setTimeout(() => { if (!vReady) useFrames(); }, 9000);
     grab(`assets/video/${small ? 'livro-sm' : 'livro'}.mp4`).then(b => {   // baixa inteiro antes: buscar um quadro fica imediato
       video.src = URL.createObjectURL(b); video.load();
       const pl = video.play(); if (pl) pl.then(() => video.pause()).catch(() => {});
-    }).catch(() => {});
+    }).catch(useFrames);
     return true;
   }
-  function videoFrame(fz) {
-    const want = Math.round(fz);
+  function videoFrame(fz, sh) {
+    const want = Math.round(fz), q = Math.round(sh * 300);
+    if (q !== shadowQ) { shadowQ = q; vFresh = true; }
     if (vReady && want !== sought && !video.seeking) { sought = want; video.currentTime = (want + 0.5) / 30; }
     if (vFresh && video.readyState >= 2) {
       vFresh = false;
       gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform1f(uShadow, shadowQ / 300);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     if (want !== sought || vFresh) dirty = true;  // ainda há quadro mais novo a buscar ou a desenhar
   }
 
-  if (useVideo && !initVideo()) useVideo = false;
-  if (!useVideo) {
+  function useFrames() {                          // quadros em imagem: reserva do vídeo
+    if (ctx || vReady) return;
+    if (gl) { const fresh = canvas.cloneNode(false); canvas.replaceWith(fresh); canvas = fresh; gl = null; shown = false; }
+    useVideo = false;
     ctx = canvas.getContext('2d');
     loadLo(0).then(async () => {
       root.classList.add('book-live');
@@ -340,6 +350,7 @@
       await pool([N - 1, ...order], loadHi, 4);
     });
   }
+  if (!useVideo || !initVideo()) useFrames();
 
   const nearestLo = f => {
     for (let d = 0; d < N; d++) {
@@ -456,7 +467,7 @@
     // Quadro fracionário: em movimento, mistura dois quadros vizinhos (o giro fica contínuo);
     // parado, encaixa no quadro inteiro mais próximo e troca para a versão nítida.
     const fz = clamp(s.f, 0, N - 1);
-    if (useVideo) { videoFrame(fz); return; }
+    if (useVideo) { videoFrame(fz, s.land !== undefined ? Math.pow(s.land, 4) * 0.3 : 0); return; }
     let fr = Math.round(fz);
     if (STEP > 1 && fr !== N - 1) fr -= fr % STEP;
     const dirn = fr >= cur ? 1 : -1;
