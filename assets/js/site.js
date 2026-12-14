@@ -82,7 +82,8 @@
   let titleUid = 0;
 
   function strokeTitle(h) {
-    const DROPS = 3, SAMPLES = 9, D = 1.1, DELAY = 0.1;
+    const lite = matchMedia('(pointer: coarse)').matches;   // celular: sem filtros de desfoque, que pesam no scroll
+    const DROPS = lite ? 0 : 3, SAMPLES = 9, D = 1.1, DELAY = 0.1;
     const id = ++titleUid;
     const ink = getComputedStyle(h).color;
     const accent = h.closest('.perf, .doctors, .foot') ? '#dcc083' : '#9c7718';
@@ -94,9 +95,14 @@
       const cs = getComputedStyle(h), FS = parseFloat(cs.fontSize), box = h.getBoundingClientRect();
       if (!box.width) return;
       builtW = box.width;
-      const mctx = document.createElement('canvas').getContext('2d');
-      mctx.font = `${cs.fontWeight} ${FS}px ${cs.fontFamily}`;
-      const asc = mctx.measureText('H').fontBoundingBoxAscent || FS * 0.9;
+      // linha de base medida na própria página (vale em qualquer navegador): uma caixa vazia no início do título
+      const probe = document.createElement('span');
+      probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      h.insertBefore(probe, h.firstChild);
+      const base0 = probe.getBoundingClientRect().bottom - box.top;
+      probe.remove();
+      let LH = parseFloat(cs.lineHeight); if (!(LH > 0)) LH = FS;
+      let top0 = null;
       const upper = cs.textTransform === 'uppercase';
       const letters = [], range = document.createRange(), walk = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
       for (let node; (node = walk.nextNode());) {
@@ -106,8 +112,9 @@
           range.setStart(node, i); range.setEnd(node, i + 1);
           const r = range.getClientRects()[0]; if (!r || !r.width) continue;
           const w = r.width;
+          if (top0 === null) top0 = r.top;
           letters.push({ ch: upper ? txt[i].toUpperCase() : txt[i], x: r.left - box.left, left: r.left - box.left, right: r.right - box.left,
-            base: Math.round((r.top - box.top + asc) * 10) / 10, dash: Math.min(FS * 9, 2.4 * w + FS * 1.05) });
+            base: Math.round((base0 + Math.round((r.top - top0) / LH) * LH) * 10) / 10, dash: Math.min(FS * 9, 2.4 * w + FS * 1.05) });
         }
       }
       const n = letters.length; if (!n) return;
@@ -134,7 +141,7 @@
       for (const [base, idx] of lines) {
         const mid = `sdt-mask-${id}-${li++}`;
         const mask = svgEl('mask', { id: mid, maskUnits: 'userSpaceOnUse', x: -pad, y: base - FS * 1.5, width: box.width + pad * 2, height: FS * 2.6 }, defs);
-        const mg = svgEl('g', { filter: `url(#sdt-goo-${id})`, fill: '#fff' }, mask);
+        const mg = svgEl('g', lite ? { fill: '#fff' } : { filter: `url(#sdt-goo-${id})`, fill: '#fff' }, mask);
         const fg = svgEl('g', { mask: `url(#${mid})`, fill: ink }, svg);
         fills.push({ g: fg, mid, idx });
         for (const i of idx) {
@@ -152,7 +159,7 @@
         }
       }
       const sg = svgEl('g', { fill: 'none', stroke: ink, 'stroke-width': sw.toFixed(2), 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
-      const tg = svgEl('g', { fill: 'none', stroke: accent, 'stroke-width': (sw * 2.4).toFixed(2), 'stroke-linecap': 'round', filter: `url(#sdt-glow-${id})` }, svg);
+      const tg = svgEl('g', { fill: 'none', stroke: accent, 'stroke-width': (sw * 2.4).toFixed(2), 'stroke-linecap': 'round', ...(lite ? {} : { filter: `url(#sdt-glow-${id})` }) }, svg);
       letters.forEach(l => {
         l.stroke = svgEl('text', { ...tp, x: l.x.toFixed(2), y: l.base }, sg); l.stroke.textContent = l.ch;
         l.tip = svgEl('text', { ...tp, x: l.x.toFixed(2), y: l.base }, tg); l.tip.textContent = l.ch;
@@ -240,22 +247,27 @@
   }
 
   /* ---------- o livro que cai ---------- */
+  // O canvas tem só o tamanho do livro e anda pela página com transform (trabalho do
+  // compositor); o desenho só é refeito quando o quadro muda. Isso mantém o celular leve.
   const canvas = document.querySelector('.book-canvas');
   const heroA = document.querySelector('[data-book-anchor="hero"]');
   const buyA = document.querySelector('[data-book-anchor="buy"]');
   const fall = document.querySelector('.fall');
+  const stage = document.querySelector('.fall__stage');
   const words = document.querySelector('.fall__words');
   const lead = document.querySelector('.fall__lead');
-  if (reduce || !canvas || !heroA || !buyA || !fall || !canvas.getContext || !window.createImageBitmap) return;
+  if (reduce || !canvas || !heroA || !buyA || !fall || !stage || !canvas.getContext || !window.createImageBitmap) return;
 
+  const B = { n: 180, ratio: 752 / 960, sceneEnd: 146, sceneVh: 0.8, sceneVw: 1.16, land: 0.55, shadow: [0.47, 0.935, 0.36, 0.03, '37,16,27'] };
   const ctx = canvas.getContext('2d');
-  const N = 180, RATIO = 752 / 960;
-  const F_SCENE_END = 146;                       // capa já voltando para a frente: a cena solta e ele segue para a compra
-  const small = innerWidth < 700 || (navigator.connection && navigator.connection.saveData);
+  const N = B.n, RATIO = B.ratio;
+  const small = innerWidth < 700;
+  const touch = matchMedia('(pointer: coarse)').matches;
   const STEP = navigator.connection && navigator.connection.saveData ? 2 : 1;
   const LO_DIR = `assets/frames/${small ? 'sm' : 'lo'}/`;
   const HI_DIR = `assets/frames/${small ? 'md' : 'hd'}/`;
-  const HI_MAX = small ? 12 : 18;                // quadros nítidos mantidos decodificados
+  const HI_MAX = small ? 8 : 18;                 // quadros nítidos mantidos decodificados
+  const TAU = touch ? 70 : 130;                  // suavização do scroll, em ms
   const name = i => String(i).padStart(3, '0') + '.webp';
 
   // Duas camadas: quadros leves, todos decodificados (movimento sempre fluido),
@@ -264,11 +276,11 @@
   const hiBlob = new Array(N);
   const hi = new Map();
   const decoding = new Set();
-  let dirty = true, vw = 0, vh = 0, dpr = 1, wordsH = 0, sy = scrollY, last = 0, cur = 0, snap = 1, hiA = 0, hiF = 0;
-  const buf = document.createElement('canvas'), bctx = buf.getContext('2d');
+  let dirty = true, vw = 0, vh = 0, dpr = 1, CW = 1, CH = 1, wordsH = 0, centre = null;
+  let sy = scrollY, last = 0, cur = 0, snap = 1, hiA = 0, hiF = 0, key = '', shown = false;
 
   const grab = url => fetch(url).then(r => (r.ok ? r.blob() : Promise.reject(r.status)));
-  const loadLo = i => grab(LO_DIR + name(i)).then(createImageBitmap).then(b => { lo[i] = b; dirty = true; }).catch(() => {});
+  const loadLo = i => grab(LO_DIR + name(i)).then(createImageBitmap).then(b => { lo[i] = b; dirty = true; key = ''; }).catch(() => {});
   const loadHi = i => grab(HI_DIR + name(i)).then(b => { hiBlob[i] = b; if (Math.abs(i - cur) < 3) dirty = true; }).catch(() => {});
   const pool = async (list, job, n) => { for (let i = 0; i < list.length; i += n) await Promise.all(list.slice(i, i + n).map(job)); };
   const order = [];
@@ -291,7 +303,7 @@
     return null;
   };
   const wantHi = i => {
-    if (i < 0 || i >= N || !hiBlob[i] || hi.has(i) || decoding.has(i) || decoding.size >= 4) return;
+    if (i < 0 || i >= N || !hiBlob[i] || hi.has(i) || decoding.has(i) || decoding.size >= (small ? 2 : 4)) return;
     decoding.add(i);
     createImageBitmap(hiBlob[i]).then(b => {
       decoding.delete(i);
@@ -305,44 +317,52 @@
     }).catch(() => decoding.delete(i));
   };
 
-  function measure() {
-    vw = innerWidth; vh = innerHeight; dpr = Math.min(devicePixelRatio || 1, vw < 700 ? 3 : 2);
-    canvas.width = Math.round(vw * dpr); canvas.height = Math.round(vh * dpr);
-    wordsH = words ? words.scrollHeight : 0;
-    dirty = true;
-  }
-  addEventListener('resize', measure);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
-
   const fit = r => {                              // quadro inteiro dentro da âncora
     const h = Math.min(r.height, r.width / RATIO), w = h * RATIO;
     return { x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h };
   };
+  const stageH = () => stage.clientHeight || innerHeight;   // 100svh: não muda quando a barra do navegador some
+
+  function measure() {
+    vw = innerWidth; vh = stageH(); dpr = Math.min(devicePixelRatio || 1, 2);
+    let sceneH = Math.min(vh * B.sceneVh, vw * B.sceneVw), top = (vh - sceneH) / 2;
+    if (small && lead) {                          // celular: o livro fica abaixo do texto da cena
+      const lb = lead.offsetTop + lead.offsetHeight + 14;
+      sceneH = Math.min(sceneH, vh - lb - 20); top = Math.max((vh - sceneH) / 2, lb);
+    }
+    centre = { w: sceneH * RATIO, h: sceneH, x: (vw - sceneH * RATIO) / 2, y: top };
+    CH = Math.ceil(Math.max(sceneH, fit(heroA.getBoundingClientRect()).h, fit(buyA.getBoundingClientRect()).h));
+    CW = Math.ceil(CH * RATIO);
+    canvas.width = Math.round(CW * dpr); canvas.height = Math.round(CH * dpr);
+    canvas.style.width = CW + 'px'; canvas.style.height = CH + 'px';
+    wordsH = words ? words.scrollHeight : 0;
+    key = ''; dirty = true;
+  }
+  // No celular a altura da janela muda o tempo todo (barra de endereço): só a largura
+  // ou a altura estável da cena pedem nova medição.
+  addEventListener('resize', () => { if (innerWidth !== vw || Math.abs(stageH() - vh) > 1) measure(); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
 
   // "lag" é quanto o scroll suavizado ainda está atrás do scroll real:
   // o progresso da animação segue o suavizado, as âncoras seguem a página.
   function state(lag) {
     const fr = fall.getBoundingClientRect();
     const frTop = fr.top + lag;
-    const hr = fit(heroA.getBoundingClientRect());
-    const sceneH = Math.min(vh * 0.8, vw * 1.16);
-    const centre = { w: sceneH * RATIO, h: sceneH, x: (vw - sceneH * RATIO) / 2, y: (vh - sceneH) / 2 };
-
     // 1. da abertura até o centro da cena
     if (frTop > 0) {
-      const total = fr.top + scrollY;
-      const t = inOut(clamp(sy / total));
+      const hr = fit(heroA.getBoundingClientRect());
+      const t = inOut(clamp(sy / (fr.top + scrollY)));
       return {
         f: t * 10,
         x: lerp(hr.x, centre.x, t), y: lerp(hr.y, centre.y, t),
-        w: lerp(hr.w, centre.w, t), h: lerp(hr.h, centre.h, t), p: 0
+        w: lerp(hr.w, centre.w, t), h: lerp(hr.h, centre.h, t), p: 0, pre: frTop / vh
       };
     }
     // 2. a queda: o livro gira no centro, as palavras sobem
     const p = clamp(-frTop / (fr.height - vh));
     if (p < 1) {
       return {
-        f: 10 + p * (F_SCENE_END - 10),
+        f: 10 + p * (B.sceneEnd - 10),
         x: centre.x + Math.sin(p * Math.PI * 2) * vw * 0.035,
         y: centre.y + Math.sin(p * Math.PI * 3) * vh * 0.02,
         w: centre.w, h: centre.h, p
@@ -351,12 +371,12 @@
     // 3. o pouso: do centro da cena direto para a compra, sempre por cima da página
     const br = fit(buyA.getBoundingClientRect());
     const sceneEnd = fr.bottom + scrollY - vh;               // scroll em que a cena solta
-    const landAt = Math.max(sceneEnd + vh * 0.55, br.y + scrollY - vh * 0.2);
+    const landAt = Math.max(sceneEnd + vh * B.land, br.y + scrollY - vh * 0.2);
     const q = clamp((sy - sceneEnd) / (landAt - sceneEnd));
     const e = inOut(q);
-    if (q >= 1 && (br.y > vh || br.y + br.h < 0)) return { p: 1, hidden: true };
+    if (q >= 1 && (br.y > innerHeight || br.y + br.h < 0)) return { p: 1, hidden: true };
     return {
-      f: F_SCENE_END + e * (N - 1 - F_SCENE_END),
+      f: B.sceneEnd + e * (N - 1 - B.sceneEnd),
       x: lerp(centre.x, br.x, e), y: lerp(centre.y, br.y, e),
       w: lerp(centre.w, br.w, e), h: lerp(centre.h, br.h, e),
       p: 1, land: q
@@ -367,12 +387,12 @@
     requestAnimationFrame(draw);
     const dt = Math.min(64, now - last || 16); last = now;
     const gap = scrollY - sy;
-    if (Math.abs(gap) > 0.4) { sy += gap * (1 - Math.exp(-dt / 130)); dirty = true; }
+    if (Math.abs(gap) > 0.4) { sy += gap * (1 - Math.exp(-dt / TAU)); dirty = true; }
     else if (gap !== 0) { sy = scrollY; dirty = true; }
     const was = snap;
     snap = clamp(snap + (Math.abs(gap) > 1.5 ? -dt / 120 : dt / 260));
     if (snap !== was) dirty = true;
-    if (!dirty) return;
+    if (!dirty || !centre) return;
     dirty = false;
 
     const lag = scrollY - sy;
@@ -380,11 +400,12 @@
     if (words) {
       const y = -s.p * (wordsH - vh * 0.6);
       words.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
-      if (lead) lead.style.opacity = (1 - clamp((s.p - 0.05) / 0.08)).toFixed(3);
+      // celular: o texto da cena só aparece quando o livro já passou por ele
+      if (lead) lead.style.opacity = ((1 - clamp((s.p - (small ? 0.1 : 0.05)) / 0.08)) * (small && s.pre !== undefined ? clamp(1 - s.pre / 0.3) : 1)).toFixed(3);
     }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, vw, vh);
-    if (s.hidden) return;
+    if (s.hidden) { if (shown) { canvas.style.visibility = 'hidden'; shown = false; } return; }
+    if (!shown) { canvas.style.visibility = 'visible'; shown = true; }
+    canvas.style.transform = `translate3d(${s.x.toFixed(2)}px,${s.y.toFixed(2)}px,0) scale(${(s.w / CW).toFixed(5)})`;
 
     // Quadro fracionário: em movimento, mistura dois quadros vizinhos (o giro fica contínuo);
     // parado, encaixa no quadro inteiro mais próximo e troca para a versão nítida.
@@ -393,42 +414,46 @@
     if (STEP > 1 && fr !== N - 1) fr -= fr % STEP;
     const dirn = fr >= cur ? 1 : -1;
     cur = fr;
-    if (Math.abs(lag) < 320) { wantHi(fr); for (let k = 1; k <= 3; k++) wantHi(fr + dirn * STEP * k); wantHi(fr - dirn * STEP); }
+    if (Math.abs(lag) < 320) { wantHi(fr); for (let k = 1; k <= (small ? 1 : 3); k++) wantHi(fr + dirn * STEP * k); if (!small) wantHi(fr - dirn * STEP); }
 
-    const shown = lerp(fz, fr, inOut(snap));
-    const base = Math.min(Math.floor(shown / STEP) * STEP, N - 1);
+    const pos = lerp(fz, fr, inOut(snap));
+    const base = Math.min(Math.floor(pos / STEP) * STEP, N - 1);
     const next = Math.min(base + STEP, N - 1);
-    const t = next > base ? (shown - base) / (next - base) : 0;
+    const t = next > base ? Math.round(((pos - base) / (next - base)) * 24) / 24 : 0;
     const a = lo[base], b = lo[next];
-    let im = a || nearestLo(fr);
-    if (!im) return;
-    if (a && b && t > 0.01 && t < 0.99) {
-      if (buf.width !== a.width || buf.height !== a.height) { buf.width = a.width; buf.height = a.height; }
-      else bctx.clearRect(0, 0, buf.width, buf.height);
-      bctx.globalCompositeOperation = 'source-over'; bctx.globalAlpha = 1 - t; bctx.drawImage(a, 0, 0);
-      bctx.globalCompositeOperation = 'lighter'; bctx.globalAlpha = t; bctx.drawImage(b, 0, 0, a.width, a.height);
-      im = buf;
-    } else if (b && t >= 0.99) im = b;
-
     const sharp = hi.get(fr);
     if (snap >= 1 && sharp) { hiF = fr; hiA = Math.min(1, hiA + dt / 180); }
     else hiA = Math.max(0, hiA - dt / 90);
     if ((snap > 0 && snap < 1) || (hiA > 0 && hiA < 1)) dirty = true;
-    ctx.imageSmoothingQuality = 'high';
+    const top = hiA > 0 && hi.get(hiF);
+    const sh = s.land !== undefined ? Math.pow(s.land, 4) * 0.3 : 0;
 
-    if (s.land !== undefined) {
-      const a = Math.pow(s.land, 4) * 0.3;        // sombra de contato ao pousar
-      const cx = s.x + s.w * 0.47, cy = s.y + s.h * 0.935, rx = s.w * 0.36, ry = s.h * 0.03;
-      ctx.save();
+    const k = `${base}|${next}|${t}|${a ? 1 : 0}${b ? 1 : 0}|${top ? hiF + ':' + hiA.toFixed(2) : ''}|${sh.toFixed(3)}`;
+    if (k === key) return;                        // mesmo desenho: só o transform mudou
+    key = k;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, CW, CH);
+    ctx.imageSmoothingQuality = touch ? 'medium' : 'high';
+    if (hiA < 1 || !top) {
+      if (a && b && t > 0 && t < 1) {
+        ctx.globalAlpha = 1 - t; ctx.drawImage(a, 0, 0, CW, CH);
+        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = t; ctx.drawImage(b, 0, 0, CW, CH);
+        ctx.globalCompositeOperation = 'source-over';
+      } else {
+        const im = (t >= 1 && b) || a || nearestLo(fr);
+        if (im) ctx.drawImage(im, 0, 0, CW, CH);
+      }
+    }
+    if (top) { ctx.globalAlpha = hiA; ctx.drawImage(top, 0, 0, CW, CH); }
+    if (sh > 0) {                                 // sombra de contato ao pousar, por baixo do livro
+      const [fx, fy, frx, fry, rgb] = B.shadow, cx = CW * fx, cy = CH * fy, rx = CW * frx, ry = CH * fry;
+      ctx.globalCompositeOperation = 'destination-over'; ctx.globalAlpha = 1;
       ctx.translate(cx, cy); ctx.scale(1, ry / rx);
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-      g.addColorStop(0, `rgba(37,16,27,${a})`); g.addColorStop(1, 'rgba(37,16,27,0)');
+      g.addColorStop(0, `rgba(${rgb},${sh})`); g.addColorStop(1, `rgba(${rgb},0)`);
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
     }
-    ctx.drawImage(im, s.x, s.y, s.w, s.h);
-    const top = hiA > 0 && hi.get(hiF);
-    if (top) { ctx.globalAlpha = hiA; ctx.drawImage(top, s.x, s.y, s.w, s.h); ctx.globalAlpha = 1; }
   }
   requestAnimationFrame(draw);
 })();

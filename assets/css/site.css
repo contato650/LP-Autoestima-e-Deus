@@ -107,13 +107,14 @@ b, strong { font-weight: 600; }
 .bar__nav { display: flex; gap: clamp(0.9rem, 2vw, 1.75rem); font-weight: 400; font-size: 0.9375rem; white-space: nowrap; }
 .bar__nav a { text-decoration: none; padding-block: 0.5rem; }
 .bar__nav a:hover { text-decoration: underline; }
+@media (max-width: 27.99rem) { .bar { gap: 0.6rem; padding-left: 1rem; } .bar__mark img { height: 0.82rem; } }
 @media (max-width: 51.99rem) {
   .bar { left: 0.75rem; right: 0.75rem; translate: none; justify-content: space-between; }
   .bar__nav { display: none; }
 }
 
 /* ---------- o livro que cai ---------- */
-.book-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 30; pointer-events: none; display: none; }
+.book-canvas { position: fixed; left: 0; top: 0; max-width: none; z-index: 30; pointer-events: none; display: none; transform-origin: 0 0; will-change: transform; }
 .book-live .book-canvas { display: block; }
 .book-live [data-book-anchor] img { visibility: hidden; }
 [data-book-anchor] { aspect-ratio: 752 / 960; }
@@ -135,6 +136,8 @@ b, strong { font-weight: 600; }
 .hero__book { grid-column: 1; grid-row: 2; justify-self: center; align-self: end; height: min(72svh, 47vw); margin-top: -15vw; margin-bottom: -1.5rem; }
 .hero__copy { grid-column: 2; grid-row: 2; align-self: end; justify-self: end; width: min(100%, 34rem); padding-bottom: 0.5rem; }
 .hero__hook { font: 600 clamp(2.25rem, 3.4vw, 3.5rem)/0.92 var(--display); text-transform: uppercase; text-wrap: balance; }
+.hero__hook span { display: block; }
+@media (max-width: 35.99rem) { .hero__hook { font-size: clamp(1.75rem, 8.8vw, 2.25rem); } }
 .hero__def { font-size: clamp(1.0625rem, 1.35vw, 1.25rem); max-width: 26em; margin-top: 0.9em; }
 .hero__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.75rem; margin-top: clamp(1.25rem, 2.2vw, 2rem); }
 .hero__title { margin-top: clamp(1rem, 1.6vw, 1.5rem); padding-top: 0.7rem; border-top: 1px solid rgb(42 20 32 / 0.28); font-size: 0.875rem; font-weight: 400; line-height: 1.45; }
