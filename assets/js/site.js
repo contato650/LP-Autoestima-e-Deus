@@ -262,7 +262,7 @@
   // O livro vem de um vídeo percorrido pelo scroll. Com ?livro=quadros na URL, ou se o vídeo
   // não puder ser usado, entram os quadros em imagem.
   let useVideo = !/[?&]livro=quadros\b/.test(location.search);
-  let ctx = null, gl = null, video = null, vReady = false, vFresh = false, sought = -1, uShadow = null, shadowQ = 0;
+  let ctx = null, gl = null, video = null, vReady = false, vFresh = false, sought = -1, uShadow = null, uMix = null, shadowQ = 0, vNew = false, hiMix = 0, hiTexF = -1, hiReq = -1;
   const N = B.n, RATIO = B.ratio;
   const small = innerWidth < 700;
   const touch = matchMedia('(pointer: coarse)').matches;
@@ -298,7 +298,7 @@
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const pr = gl.createProgram();
     gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 u;void main(){u=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}'));
-    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D t;uniform float s;uniform vec4 e;uniform vec3 k;varying vec2 u;void main(){float x=clamp(u.x,.003,.997)*.5;vec3 c=texture2D(t,vec2(x,u.y)).rgb;float a=smoothstep(.03,.97,texture2D(t,vec2(x+.5,u.y)).r);float d=s*clamp(1.-length((u-e.xy)/e.zw),0.,1.)*(1.-a);gl_FragColor=vec4(c*a+k*d,a+d);}'));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D t;uniform sampler2D t2;uniform float s;uniform float h;uniform vec4 e;uniform vec3 k;varying vec2 u;void main(){float x=clamp(u.x,.003,.997)*.5;vec3 c=texture2D(t,vec2(x,u.y)).rgb;float a=smoothstep(.03,.97,texture2D(t,vec2(x+.5,u.y)).r);vec4 b=mix(vec4(c*a,a),texture2D(t2,u),h);float d=s*clamp(1.-length((u-e.xy)/e.zw),0.,1.)*(1.-b.a);gl_FragColor=vec4(b.rgb+k*d,b.a+d);}'));
     gl.linkProgram(pr); gl.useProgram(pr);
     uShadow = gl.getUniformLocation(pr, 's');   // sombra de contato ao pousar, desenhada no próprio shader
     gl.uniform4f(gl.getUniformLocation(pr, 'e'), B.shadow[0], B.shadow[1], B.shadow[2], B.shadow[3]);
@@ -307,12 +307,18 @@
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const loc = gl.getAttribLocation(pr, 'p');
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    uMix = gl.getUniformLocation(pr, 'h');
+    gl.uniform1i(gl.getUniformLocation(pr, 't'), 0); gl.uniform1i(gl.getUniformLocation(pr, 't2'), 1);
+    for (const unit of [gl.TEXTURE1, gl.TEXTURE0]) {  // 1: imagem nítida do quadro parado; 0: vídeo
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    }
     video = document.createElement('video');
     video.muted = true; video.playsInline = true; video.preload = 'auto';
     video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
-    const fresh = () => { vFresh = true; dirty = true; };
+    const fresh = () => { vNew = true; vFresh = true; dirty = true; };
     video.addEventListener('seeked', fresh);
     video.addEventListener('loadeddata', () => { if (useVideo && !vReady) { vReady = true; root.classList.add('book-live'); measure(); fresh(); } });
     video.addEventListener('error', useFrames);
@@ -323,18 +329,37 @@
     }).catch(useFrames);
     return true;
   }
-  function videoFrame(fz, sh) {
+  function videoFrame(fz, sh, dt) {
     const want = Math.round(fz), q = Math.round(sh * 300);
     if (q !== shadowQ) { shadowQ = q; vFresh = true; }
     if (vReady && want !== sought && !video.seeking) { sought = want; video.currentTime = (want + 0.5) / 30; }
+    // Parado: a imagem nítida do quadro entra por cima do vídeo, que é mais leve e menos definido.
+    const still = snap >= 1 && sought === want && !video.seeking;
+    if (!still) hiReq = -1;
+    else if (hiTexF !== want && hiReq !== want) {
+      hiReq = want;
+      grab(HI_DIR + name(want))
+        .then(bl => createImageBitmap(bl, { premultiplyAlpha: 'premultiply' }).catch(() => createImageBitmap(bl)))
+        .then(bm => {
+          if (hiReq === want && gl) {
+            gl.activeTexture(gl.TEXTURE1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bm); gl.activeTexture(gl.TEXTURE0);
+            hiTexF = want; dirty = true;
+          }
+          if (bm.close) bm.close();
+        }).catch(() => {});
+    }
+    const was = hiMix;
+    hiMix = still && hiTexF === want ? Math.min(1, hiMix + dt / 180) : Math.max(0, hiMix - dt / 90);
+    if (hiMix !== was) vFresh = true;
     if (vFresh && video.readyState >= 2) {
       vFresh = false;
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform1f(uShadow, shadowQ / 300);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      gl.uniform1f(uMix, hiMix);
+      if (vNew) { vNew = false; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video); }
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
-    if (want !== sought || vFresh) dirty = true;  // ainda há quadro mais novo a buscar ou a desenhar
+    if (want !== sought || vFresh || (hiMix > 0 && hiMix < 1)) dirty = true;   // ainda há algo a buscar ou a desenhar
   }
 
   function useFrames() {                          // quadros em imagem: reserva do vídeo
@@ -393,7 +418,7 @@
     canvas.width = Math.round(CW * dpr); canvas.height = Math.round(CH * dpr);
     canvas.style.width = CW + 'px'; canvas.style.height = CH + 'px';
     wordsH = words ? words.scrollHeight : 0;
-    key = ''; vFresh = true; dirty = true;
+    key = ''; vFresh = true; vNew = true; dirty = true;
   }
   // No celular a altura da janela muda o tempo todo (barra de endereço): só a largura
   // ou a altura estável da cena pedem nova medição.
@@ -467,7 +492,7 @@
     // Quadro fracionário: em movimento, mistura dois quadros vizinhos (o giro fica contínuo);
     // parado, encaixa no quadro inteiro mais próximo e troca para a versão nítida.
     const fz = clamp(s.f, 0, N - 1);
-    if (useVideo) { videoFrame(fz, s.land !== undefined ? Math.pow(s.land, 4) * 0.3 : 0); return; }
+    if (useVideo) { videoFrame(fz, s.land !== undefined ? Math.pow(s.land, 4) * 0.3 : 0, dt); return; }
     let fr = Math.round(fz);
     if (STEP > 1 && fr !== N - 1) fr -= fr % STEP;
     const dirn = fr >= cur ? 1 : -1;
