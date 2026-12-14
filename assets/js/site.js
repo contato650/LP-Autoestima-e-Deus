@@ -259,7 +259,9 @@
   if (reduce || !canvas || !heroA || !buyA || !fall || !stage || !canvas.getContext || !window.createImageBitmap) return;
 
   const B = { n: 180, ratio: 752 / 960, sceneEnd: 146, sceneVh: 0.8, sceneVw: 1.16, land: 0.55, shadow: [0.47, 0.935, 0.36, 0.03, '37,16,27'] };
-  const ctx = canvas.getContext('2d');
+  // Teste: com ?livro=video na URL, o livro vem de um vídeo percorrido pelo scroll em vez dos quadros.
+  let useVideo = /[?&]livro=video\b/.test(location.search);
+  let ctx = null, gl = null, video = null, vReady = false, vFresh = false, sought = -1;
   const N = B.n, RATIO = B.ratio;
   const small = innerWidth < 700;
   const touch = matchMedia('(pointer: coarse)').matches;
@@ -287,13 +289,57 @@
   for (const step of [12, 4, 2, 1]) if (step >= STEP) for (let i = 0; i < N; i += step) if (!order.includes(i)) order.push(i);
   if (!order.includes(N - 1)) order.push(N - 1);
 
-  loadLo(0).then(async () => {
-    root.classList.add('book-live');
-    measure();
-    loadHi(0);                                    // a capa parada fica nítida primeiro
-    await pool(order, loadLo, 8);
-    await pool([N - 1, ...order], loadHi, 4);
-  });
+  // O vídeo traz a cor na metade esquerda e a transparência na direita (funciona também no
+  // iPhone, que não aceita vídeo com canal alfa); um shader junta as duas no canvas.
+  function initVideo() {
+    gl = canvas.getContext('webgl', { premultipliedAlpha: true, antialias: false });
+    if (!gl) return false;
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    const pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 u;void main(){u=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}'));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D t;varying vec2 u;void main(){float x=clamp(u.x,.003,.997)*.5;vec3 c=texture2D(t,vec2(x,u.y)).rgb;float a=smoothstep(.03,.97,texture2D(t,vec2(x+.5,u.y)).r);gl_FragColor=vec4(c*a,a);}'));
+    gl.linkProgram(pr); gl.useProgram(pr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(pr, 'p');
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    video = document.createElement('video');
+    video.muted = true; video.playsInline = true; video.preload = 'auto';
+    video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
+    const fresh = () => { vFresh = true; dirty = true; };
+    video.addEventListener('seeked', fresh);
+    video.addEventListener('loadeddata', () => { if (!vReady) { vReady = true; root.classList.add('book-live'); measure(); fresh(); } });
+    grab(`assets/video/${small ? 'livro-sm' : 'livro'}.mp4`).then(b => {   // baixa inteiro antes: buscar um quadro fica imediato
+      video.src = URL.createObjectURL(b); video.load();
+      const pl = video.play(); if (pl) pl.then(() => video.pause()).catch(() => {});
+    }).catch(() => {});
+    return true;
+  }
+  function videoFrame(fz) {
+    const want = Math.round(fz);
+    if (vReady && want !== sought && !video.seeking) { sought = want; video.currentTime = (want + 0.5) / 30; }
+    if (vFresh && video.readyState >= 2) {
+      vFresh = false;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    if (want !== sought || vFresh) dirty = true;  // ainda há quadro mais novo a buscar ou a desenhar
+  }
+
+  if (useVideo && !initVideo()) useVideo = false;
+  if (!useVideo) {
+    ctx = canvas.getContext('2d');
+    loadLo(0).then(async () => {
+      root.classList.add('book-live');
+      measure();
+      loadHi(0);                                  // a capa parada fica nítida primeiro
+      await pool(order, loadLo, 8);
+      await pool([N - 1, ...order], loadHi, 4);
+    });
+  }
 
   const nearestLo = f => {
     for (let d = 0; d < N; d++) {
@@ -336,7 +382,7 @@
     canvas.width = Math.round(CW * dpr); canvas.height = Math.round(CH * dpr);
     canvas.style.width = CW + 'px'; canvas.style.height = CH + 'px';
     wordsH = words ? words.scrollHeight : 0;
-    key = ''; dirty = true;
+    key = ''; vFresh = true; dirty = true;
   }
   // No celular a altura da janela muda o tempo todo (barra de endereço): só a largura
   // ou a altura estável da cena pedem nova medição.
@@ -410,6 +456,7 @@
     // Quadro fracionário: em movimento, mistura dois quadros vizinhos (o giro fica contínuo);
     // parado, encaixa no quadro inteiro mais próximo e troca para a versão nítida.
     const fz = clamp(s.f, 0, N - 1);
+    if (useVideo) { videoFrame(fz); return; }
     let fr = Math.round(fz);
     if (STEP > 1 && fr !== N - 1) fr -= fr % STEP;
     const dirn = fr >= cur ? 1 : -1;
