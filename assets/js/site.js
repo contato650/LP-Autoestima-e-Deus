@@ -88,7 +88,8 @@
   const hiBlob = new Array(N);
   const hi = new Map();
   const decoding = new Set();
-  let dirty = true, vw = 0, vh = 0, dpr = 1, wordsH = 0, sy = scrollY, last = 0, cur = 0;
+  let dirty = true, vw = 0, vh = 0, dpr = 1, wordsH = 0, sy = scrollY, last = 0, cur = 0, snap = 1, hiA = 0, hiF = 0;
+  const buf = document.createElement('canvas'), bctx = buf.getContext('2d');
 
   const grab = url => fetch(url).then(r => (r.ok ? r.blob() : Promise.reject(r.status)));
   const loadLo = i => grab(LO_DIR + name(i)).then(createImageBitmap).then(b => { lo[i] = b; dirty = true; }).catch(() => {});
@@ -192,6 +193,9 @@
     const gap = scrollY - sy;
     if (Math.abs(gap) > 0.4) { sy += gap * (1 - Math.exp(-dt / 130)); dirty = true; }
     else if (gap !== 0) { sy = scrollY; dirty = true; }
+    const was = snap;
+    snap = clamp(snap + (Math.abs(gap) > 1.5 ? -dt / 120 : dt / 260));
+    if (snap !== was) dirty = true;
     if (!dirty) return;
     dirty = false;
 
@@ -206,14 +210,34 @@
     ctx.clearRect(0, 0, vw, vh);
     if (s.hidden) return;
 
-    let f = Math.round(clamp(s.f, 0, N - 1));
-    if (STEP > 1 && f !== N - 1) f -= f % STEP;
-    const dirn = f >= cur ? 1 : -1;
-    cur = f;
-    // pede os quadros nítidos em volta, na direção do movimento
-    if (Math.abs(lag) < 320) { wantHi(f); for (let k = 1; k <= 3; k++) wantHi(f + dirn * STEP * k); wantHi(f - dirn * STEP); }
-    const im = hi.get(f) || nearestLo(f);
+    // Quadro fracionário: em movimento, mistura dois quadros vizinhos (o giro fica contínuo);
+    // parado, encaixa no quadro inteiro mais próximo e troca para a versão nítida.
+    const fz = clamp(s.f, 0, N - 1);
+    let fr = Math.round(fz);
+    if (STEP > 1 && fr !== N - 1) fr -= fr % STEP;
+    const dirn = fr >= cur ? 1 : -1;
+    cur = fr;
+    if (Math.abs(lag) < 320) { wantHi(fr); for (let k = 1; k <= 3; k++) wantHi(fr + dirn * STEP * k); wantHi(fr - dirn * STEP); }
+
+    const shown = lerp(fz, fr, inOut(snap));
+    const base = Math.min(Math.floor(shown / STEP) * STEP, N - 1);
+    const next = Math.min(base + STEP, N - 1);
+    const t = next > base ? (shown - base) / (next - base) : 0;
+    const a = lo[base], b = lo[next];
+    let im = a || nearestLo(fr);
     if (!im) return;
+    if (a && b && t > 0.01 && t < 0.99) {
+      if (buf.width !== a.width || buf.height !== a.height) { buf.width = a.width; buf.height = a.height; }
+      else bctx.clearRect(0, 0, buf.width, buf.height);
+      bctx.globalCompositeOperation = 'source-over'; bctx.globalAlpha = 1 - t; bctx.drawImage(a, 0, 0);
+      bctx.globalCompositeOperation = 'lighter'; bctx.globalAlpha = t; bctx.drawImage(b, 0, 0, a.width, a.height);
+      im = buf;
+    } else if (b && t >= 0.99) im = b;
+
+    const sharp = hi.get(fr);
+    if (snap >= 1 && sharp) { hiF = fr; hiA = Math.min(1, hiA + dt / 180); }
+    else hiA = Math.max(0, hiA - dt / 90);
+    if ((snap > 0 && snap < 1) || (hiA > 0 && hiA < 1)) dirty = true;
     ctx.imageSmoothingQuality = 'high';
 
     if (s.land !== undefined) {
@@ -227,6 +251,8 @@
       ctx.restore();
     }
     ctx.drawImage(im, s.x, s.y, s.w, s.h);
+    const top = hiA > 0 && hi.get(hiF);
+    if (top) { ctx.globalAlpha = hiA; ctx.drawImage(top, s.x, s.y, s.w, s.h); ctx.globalAlpha = 1; }
   }
   requestAnimationFrame(draw);
 })();
