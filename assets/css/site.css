@@ -314,8 +314,13 @@ html:not(.js) .perf__ring { display: none; }
 .foot__links { display: flex; gap: 1.5rem; }
 .foot__links a { display: inline-block; padding-block: 0.75rem; margin-block: -0.75rem; }
 .foot__links a:hover { color: var(--paper); }
+.foot__more { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1.5rem; padding-top: 1.1rem; border-top: 1px solid var(--night-2); }
+.foot__more p { color: var(--on-dark-soft); }
+.foot__more ul { display: flex; flex-wrap: wrap; gap: 0.2rem 1.5rem; }
+.foot__more a { display: inline-block; padding-block: 0.5rem; }
+.foot__more a:hover { color: var(--paper); }
 .foot__copy { grid-column: 2 / -1; color: var(--on-dark-soft); }
-@media (max-width: 47.99rem) { .foot__grid { grid-template-columns: 1fr; } .foot__copy { grid-column: 1; } }
+@media (max-width: 47.99rem) { .foot__grid { grid-template-columns: 1fr; } .foot__copy, .foot__more { grid-column: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
