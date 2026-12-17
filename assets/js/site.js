@@ -273,6 +273,7 @@
   slot.replaceWith(book);
 
   let dirty = true, vw = 0, vh = 0, CW = 1, CH = 1, wordsH = 0, centre = null, sy = scrollY, last = 0, shown = true;
+  let zig = 0, zigAmp = 0, wordList = [];        // zigue-zague: o livro vai para o lado oposto ao da palavra que passa
 
   const fit = r => {                              // capa inteira dentro da âncora
     const h = Math.min(r.height, r.width / RATIO), w = h * RATIO;
@@ -285,13 +286,17 @@
     let sceneH = Math.min(vh * B.sceneVh, vw * B.sceneVw), top = (vh - sceneH) / 2;
     if (small && lead) {                          // celular: o livro fica abaixo do texto da cena
       const lb = lead.offsetTop + lead.offsetHeight + 14;
-      sceneH = Math.min(sceneH, vh - lb - 20); top = Math.max((vh - sceneH) / 2, lb);
+      sceneH = Math.min(sceneH, vh - lb - 20, (vw * 0.6) / RATIO);   // mais estreito: sobra espaço para o zigue-zague
+      top = Math.max((vh - sceneH) / 2, lb);
     }
     centre = { w: sceneH * RATIO, h: sceneH, x: (vw - sceneH * RATIO) / 2, y: top };
     CH = Math.ceil(Math.max(sceneH, fit(heroA.getBoundingClientRect()).h, fit(buyA.getBoundingClientRect()).h));
     CW = Math.ceil(CH * RATIO);
     book.style.width = CW + 'px'; book.style.height = CH + 'px';
     wordsH = words ? words.scrollHeight : 0;
+    // de que lado cada palavra fica: -1 esquerda, 1 direita, 0 centralizada
+    wordList = words ? [...words.children].map(el => { const a = getComputedStyle(el).textAlign; return { el, side: a === 'right' || a === 'end' ? 1 : a === 'center' ? 0 : -1 }; }) : [];
+    zigAmp = Math.max(0, Math.min(vw * 0.3, (vw - centre.w) / 2 - vw * 0.03));
     dirty = true;
   }
   // No celular a altura da janela muda o tempo todo (barra de endereço): só a largura
@@ -316,11 +321,16 @@
     // 2. a cena: o livro flutua no centro com um balanço leve, as palavras sobem
     const p = clamp(-frTop / (fr.height - vh));
     if (p < 1) {
-      return {
-        x: centre.x + Math.sin(p * Math.PI * 2) * vw * 0.03,
-        y: centre.y + Math.sin(p * Math.PI * 3) * vh * 0.022,
-        w: centre.w, rot: Math.sin(p * Math.PI * 2) * 3.5, p
-      };
+      // Lado para onde o livro deve ir: média do lado oposto das palavras, pesada pela
+      // proximidade de cada uma com o meio do livro. Varia de forma contínua com o scroll.
+      const mid = centre.y + centre.h / 2;
+      let sum = 0, wsum = 0.2;
+      for (const wd of wordList) {
+        const r = wd.el.getBoundingClientRect(), d = (r.top + r.height / 2 - mid) / (r.height * 0.75 + vh * 0.06), k = Math.exp(-d * d);
+        const side = wd.side || -Math.sign(buyA.getBoundingClientRect().left + buyA.offsetWidth / 2 - vw / 2) * 0.8;
+        sum -= k * side; wsum += k;
+      }
+      return { x: centre.x, y: centre.y + Math.sin(p * Math.PI * 3) * vh * 0.022, w: centre.w, rot: 0, p, side: clamp(sum / wsum * 1.2, -1, 1) };
     }
     // 3. o pouso: do centro da cena direto para a compra, sempre por cima da página
     const br = fit(buyA.getBoundingClientRect());
@@ -342,6 +352,10 @@
     dirty = false;
 
     const s = state(scrollY - sy);
+    // o livro segue o lado pedido com atraso, para a troca de lado ser sempre suave
+    const want = s.side || 0;
+    zig += (want - zig) * (1 - Math.exp(-dt / 320));
+    if (Math.abs(want - zig) > 0.002) dirty = true; else zig = want;
     if (words) {
       const y = -s.p * (wordsH - vh * 0.6);
       words.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
@@ -350,7 +364,7 @@
     }
     if (s.hidden) { if (shown) { book.style.visibility = 'hidden'; shown = false; } return; }
     if (!shown) { book.style.visibility = 'visible'; shown = true; }
-    book.style.transform = `translate3d(${s.x.toFixed(2)}px,${s.y.toFixed(2)}px,0) scale(${(s.w / CW).toFixed(5)}) rotate(${s.rot.toFixed(3)}deg)`;
+    book.style.transform = `translate3d(${(s.x + zig * zigAmp).toFixed(2)}px,${s.y.toFixed(2)}px,0) scale(${(s.w / CW).toFixed(5)}) rotate(${(s.rot + zig * 4).toFixed(3)}deg)`;
     shadow.style.opacity = s.land !== undefined ? Math.pow(s.land, 4).toFixed(3) : '0';   // sombra de contato ao pousar
   }
 })();
